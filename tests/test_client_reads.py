@@ -265,6 +265,28 @@ async def test_get_equipment_state_and_modem_health() -> None:
                         "equipment": {
                             "allEquipment": [
                                 {
+                                    "id": "rtr-1",
+                                    "featureSupport": {
+                                        "speedTest": "SUPPORTED",
+                                        "cellularNetworkBackup": "SUPPORTED",
+                                    },
+                                },
+                                {
+                                    "id": "mdm-1",
+                                    "featureSupport": {"speedTest": "SUPPORTED"},
+                                },
+                            ]
+                        }
+                    }
+                },
+            )
+            mocked.post(
+                GRAPHQL_URL,
+                payload={
+                    "data": {
+                        "equipment": {
+                            "allEquipment": [
+                                {
                                     "id": "mdm-1",
                                     "components": {
                                         "modem": {"isT4TimeoutsThresholdReached": False}
@@ -351,7 +373,10 @@ async def test_get_equipment_state_and_modem_health() -> None:
 
     assert len(state.routers) == 1
     assert state.routers[0].is_online is True
+    assert state.routers[0].supports("SPEED_TEST") is True
+    assert state.routers[0].supports("CELLULAR_NETWORK_BACKUP") is True
     assert len(state.modems) == 1
+    assert state.modems[0].supports("SPEED_TEST") is True
     assert len(state.pods) == 1
     assert state.pods[0].connected_client_count == 4
     assert len(state.set_top_boxes) == 1
@@ -360,6 +385,47 @@ async def test_get_equipment_state_and_modem_health() -> None:
     assert state.modem_health["mdm-1"].speed_achievable is True
     assert state.modem_health["mdm-1"].quarantine_status == "NONE"
     assert len(state.speed_test_history) == 1
+
+
+async def test_get_equipment_state_degrades_gracefully_on_speed_test_equipment_error() -> None:
+    async with aiohttp.ClientSession() as session:
+        client = SpectrumClient(session, _valid_tokens(), device_uuid="dev-uuid-1")
+        with aioresponses() as mocked:
+            mocked.post(
+                GRAPHQL_URL,
+                payload={
+                    "data": {
+                        "allCustomerPremisesNetworks": [
+                            {
+                                "id": "net-1",
+                                "allEquipment": [
+                                    {
+                                        "id": "rtr-1",
+                                        "model": "SAX2V1S",
+                                        "components": {
+                                            "router": {"macAddress": "00:00:5E:00:53:01"}
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                        "equipment": {"allEquipment": []},
+                    }
+                },
+            )
+            mocked.post(
+                GRAPHQL_URL,
+                status=500,
+                body="speed test unavailable",
+            )
+
+            state = await client.async_get_equipment_state(
+                include_connection_state=False,
+                include_set_top_boxes=False,
+            )
+
+    assert len(state.routers) == 1
+    assert state.routers[0].supports("SPEED_TEST") is False
 
 
 async def test_get_network_state_account_state_and_helpers() -> None:

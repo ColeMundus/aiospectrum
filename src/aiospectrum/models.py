@@ -49,6 +49,13 @@ def _as_str(value: Any) -> str | None:
     return text if text else None
 
 
+def _clean_status_str(value: Any) -> str | None:
+    text = _as_str(value)
+    if text is None or text.upper().startswith("UNKNOWN_BECAUSE_"):
+        return None
+    return text
+
+
 def _as_str_list(value: Any) -> list[str]:
     result: list[str] = []
     for item in _as_list(value):
@@ -992,7 +999,7 @@ class CellularBackup(_ModelMixin):
         usage = _as_dict(cell.get("dataUsage"))
 
         result = cls(
-            activation_status=_as_str(cell.get("activationStatus")),
+            activation_status=_clean_status_str(cell.get("activationStatus")),
             first_associated_timestamp=_as_str(cell.get("firstAssociatedWithAccountTimestamp")),
             power_source_in_use=_as_str(power.get("powerSourceInUse")),
             is_ready=_as_bool(cell.get("isReady")),
@@ -1001,7 +1008,7 @@ class CellularBackup(_ModelMixin):
             data_usage_current=_as_float(usage.get("currentPeriodUsage")),
             data_usage_limit=_as_float(usage.get("limit")),
             data_usage_unit=_as_str(usage.get("unit")),
-            failover_status=_as_str(fo.get("status")),
+            failover_status=_clean_status_str(fo.get("status")),
             last_failover_start=_as_str(fo.get("lastFailoverStartDateTime")),
         )
         if not any(
@@ -1041,8 +1048,8 @@ class ThreadNetworkConfig(_ModelMixin):
         if not data:
             return None
         config = _as_dict(data.get("configuration"))
-        radio_state = _as_str(_first_present(data, "radioState", "state"))
-        return cls(
+        radio_state = _clean_status_str(_first_present(data, "radioState", "state"))
+        result = cls(
             radio_state=radio_state,
             enabled=_as_bool(radio_state),
             source=_as_str(config.get("source")),
@@ -1053,6 +1060,22 @@ class ThreadNetworkConfig(_ModelMixin):
             pan_id=_as_str(config.get("panId")),
             is_default_config=_as_bool(config.get("isDefaultConfig")),
         )
+        if not any(
+            v is not None
+            for v in (
+                result.radio_state,
+                result.enabled,
+                result.source,
+                result.channel,
+                result.extended_pan_id,
+                result.network_key,
+                result.network_name,
+                result.pan_id,
+                result.is_default_config,
+            )
+        ):
+            return None
+        return result
 
 
 @dataclass
@@ -1118,7 +1141,7 @@ class Router(_ModelMixin):
             or _first_present(router_comp, "networkId")
         )
 
-        conn_state = _as_str(
+        conn_state = _clean_status_str(
             _first_present(data, "connectionState", "status")
             or _first_present(router_comp, "connectionState", "status")
         )
@@ -1175,7 +1198,7 @@ class Router(_ModelMixin):
         thread_state = (
             thread_network.radio_state
             if thread_network and thread_network.radio_state
-            else _as_str(_first_present(router_comp, "threadRadioState"))
+            else _clean_status_str(_first_present(router_comp, "threadRadioState"))
         )
         thread_enabled = _as_bool(
             _first_present(router_comp, "threadRadioEnabled", "threadEnabled")
@@ -1183,7 +1206,7 @@ class Router(_ModelMixin):
             or thread_state
         )
 
-        resolved_hotspot_status = hotspot_status or _as_str(
+        resolved_hotspot_status = _clean_status_str(hotspot_status) or _clean_status_str(
             _as_dict(network_data.get("hotSpot")).get("status")
             or _first_present(network_data, "hotSpotStatus", "hotspotStatus")
         )
@@ -1282,7 +1305,7 @@ class Modem(_ModelMixin):
         modem_comp = _as_dict(components.get("modem"))
         router_comp = _as_dict(components.get("router"))
 
-        conn_state = _as_str(
+        conn_state = _clean_status_str(
             _first_present(data, "connectionState", "status")
             or _first_present(modem_comp, "connectionState", "status")
         )
@@ -1365,7 +1388,7 @@ class Pod(_ModelMixin):
         pod_comp = _as_dict(components.get("pod"))
         backhaul = _as_dict(pod_comp.get("backhaul"))
 
-        conn_state = _as_str(
+        conn_state = _clean_status_str(
             _first_present(data, "connectionState", "status")
             or _first_present(pod_comp, "connectionState", "status")
         )
@@ -1427,7 +1450,7 @@ class SetTopBox(_ModelMixin):
         data = _as_dict(raw)
         components = _as_dict(data.get("components"))
         stb_comp = _as_dict(components.get("setTopBox"))
-        conn_state = _as_str(_first_present(data, "connectionState", "status"))
+        conn_state = _clean_status_str(_first_present(data, "connectionState", "status"))
         is_online = _parse_connection_online(
             _first_present(data, "isOnline", "online", "connected") or conn_state
         )
@@ -1987,7 +2010,7 @@ class EquipmentConnectionState(_ModelMixin):
     @classmethod
     def from_api(cls, raw: Any, *, equipment_id: str = "") -> EquipmentConnectionState:
         data = _as_dict(raw)
-        status = _as_str(
+        status = _clean_status_str(
             _first_present(data, "connectionState", "state", "status", "connectivityState")
         )
         is_online = _parse_connection_online(

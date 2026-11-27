@@ -38,6 +38,7 @@ from aiospectrum.exceptions import (
     ResolutionError,
     SpectrumAuthError,
     SpectrumConnectionError,
+    SpectrumError,
     SpectrumGraphQLError,
     SpectrumValidationError,
 )
@@ -75,6 +76,7 @@ from aiospectrum.models import (
     _as_bool,
     _as_dict,
     _as_str,
+    _parse_feature_support,
     parse_equipment_list,
 )
 from aiospectrum.resolvers import normalize_mac
@@ -565,6 +567,42 @@ class SpectrumClient:
                 if state := connection_states.get(eq_item.id):
                     eq_item.connection_state = state.status
                     eq_item.is_online = state.is_online
+
+        try:
+            speed_eq_data = await self.execute_operation(
+                ops.FETCH_SPEED_TEST_EQUIPMENT,
+                {
+                    "filter": INTERNET_EQUIPMENT_FILTER,
+                    "wifiCompleteBatteryBackupEnabled": True,
+                },
+                allow_partial=True,
+            )
+        except SpectrumError:
+            speed_eq_data = {}
+
+        speed_features_by_id: dict[str, dict[str, str]] = {}
+        for item in _as_dict(speed_eq_data.get("equipment")).get("allEquipment") or []:
+            if not isinstance(item, dict):
+                continue
+            eid = _as_str(item.get("id"))
+            if not eid:
+                continue
+            parsed_features = _parse_feature_support(item.get("featureSupport"))
+            if parsed_features:
+                speed_features_by_id[eid] = parsed_features
+
+        speed_targets: tuple[Router | Modem, ...] = (*routers, *modems)
+        for eq_target in speed_targets:
+            if extra := speed_features_by_id.get(eq_target.id):
+                if "speedTest" in extra:
+                    eq_target.feature_support["speedTest"] = extra["speedTest"]
+                if (
+                    "cellularNetworkBackup" in extra
+                    and "cellularNetworkBackup" not in eq_target.feature_support
+                ):
+                    eq_target.feature_support["cellularNetworkBackup"] = extra[
+                        "cellularNetworkBackup"
+                    ]
 
         modem_health: dict[str, ModemHealth] = {}
         if include_modem_health:

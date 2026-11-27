@@ -467,3 +467,62 @@ def test_account_outage_coverage_and_speed_test_models() -> None:
         {"id": "rtr-1", "connectionState": "DISCONNECTED"}, equipment_id="rtr-1"
     )
     assert conn.is_online is False
+
+
+def test_null_thread_network_and_unknown_sentinel_normalization() -> None:
+    assert ThreadNetworkConfig.from_api({"radioState": None, "configuration": None}) is None
+    assert (
+        ThreadNetworkConfig.from_api(
+            {"radioState": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED", "configuration": None}
+        )
+        is None
+    )
+    assert (
+        CellularBackup.from_api({}, failover={"status": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED"}) is None
+    )
+
+    router = Router.from_api(
+        {
+            "id": "rtr-sentinel",
+            "connectionState": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED",
+            "featureSupport": {"threadNetwork": "NOT_SUPPORTED"},
+            "failover": {"status": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED"},
+            "components": {
+                "router": {
+                    "threadNetwork": {"radioState": None, "configuration": None},
+                    "backupUnit": {
+                        "cellularConnection": {"activationStatus": "ACTIVE"},
+                    },
+                }
+            },
+        },
+        hotspot_status="UNKNOWN_BECAUSE_NOT_IMPLEMENTED",
+    )
+    assert router.connection_state is None
+    assert router.is_online is None
+    assert router.thread_network is None
+    assert router.thread_radio_state is None
+    assert router.thread_enabled is None
+    assert router.hotspot_status is None
+    assert router.hotspot_enabled is None
+    assert router.cellular_backup is not None
+    assert router.cellular_backup.failover_status is None
+    assert router.cellular_backup.activation_status == "ACTIVE"
+
+    stb = SetTopBox.from_api(
+        {
+            "id": "stb-xumo",
+            "equipmentType": "IP_STB",
+            "connectionState": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED",
+            "components": {"setTopBox": {"isWorldbox": False}},
+        }
+    )
+    assert stb.connection_state is None
+    assert stb.is_online is None
+
+    conn = EquipmentConnectionState.from_api(
+        {"id": "stb-xumo", "connectionState": "UNKNOWN_BECAUSE_NOT_IMPLEMENTED"},
+        equipment_id="stb-xumo",
+    )
+    assert conn.status is None
+    assert conn.is_online is None
