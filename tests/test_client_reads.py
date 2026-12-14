@@ -674,3 +674,33 @@ async def test_get_network_state_account_state_and_helpers() -> None:
 
         with pytest.raises(SpectrumValidationError):
             await client.async_get_speed_test_history(number_of_tests=0)
+
+
+async def test_refresh_without_id_token_keeps_claims_without_refresh_loop() -> None:
+    original_id = _make_jwt({"exp": 1, "division_id": "DIV.TEST"})
+    tokens = TokenSet(access_token="old", refresh_token="refresh", id_token=original_id)
+    updates: list[TokenSet] = []
+
+    async def on_update(new_tokens: TokenSet) -> None:
+        updates.append(new_tokens)
+
+    async with aiohttp.ClientSession() as session:
+        client = SpectrumClient(session, tokens, device_uuid="test", on_token_update=on_update)
+        with aioresponses() as mocked:
+            url = f"{API_BASE_URL}{TOKEN_PATH}"
+            mocked.post(url, payload={"access_token": "first"})
+            for _ in range(3):
+                mocked.post(GRAPHQL_URL, payload={"data": {"serviceProblems": []}})
+            await asyncio.gather(client.async_get_outages(), client.async_get_outages())
+            await client.async_get_outages()
+            assert [update.access_token for update in updates] == ["first"]
+            assert client.tokens.id_token == original_id
+
+            # A rejected access token must still trigger one reactive rotation.
+            mocked.post(GRAPHQL_URL, status=401, body="unauthorized")
+            mocked.post(url, payload={"access_token": "second"})
+            mocked.post(GRAPHQL_URL, payload={"data": {"serviceProblems": []}}, repeat=True)
+            assert await client.async_get_outages() == []
+            assert await client.async_get_outages() == []
+            assert [update.access_token for update in updates] == ["first", "second"]
+            assert client.tokens.id_token == original_id

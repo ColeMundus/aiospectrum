@@ -250,6 +250,7 @@ class SpectrumClient:
     ) -> None:
         self._session = session
         self._tokens = tokens
+        self._expiry_token = tokens.id_token or tokens.access_token
         self.device_uuid = device_uuid
         self.client_id = client_id
         self._on_token_update = on_token_update
@@ -278,10 +279,10 @@ class SpectrumClient:
 
     async def _ensure_fresh_tokens(self) -> TokenSet:
         current = self._tokens
-        if not is_token_expired(current.id_token, skew_seconds=120):
+        if not is_token_expired(self._expiry_token, skew_seconds=120):
             return current
         async with self._refresh_lock:
-            if not is_token_expired(self._tokens.id_token, skew_seconds=120):
+            if not is_token_expired(self._expiry_token, skew_seconds=120):
                 return self._tokens
             return await self._rotate_tokens_locked()
 
@@ -311,6 +312,9 @@ class SpectrumClient:
             result_code=refreshed.result_code,
             selected_acct=refreshed.selected_acct or self._tokens.selected_acct,
         )
+        # Retain identity claims, but only schedule refresh from this exchange.
+        # Opaque access tokens have no expiry hint and rely on the 401 retry.
+        self._expiry_token = refreshed.id_token or refreshed.access_token
         self._tokens = merged
         if self._on_token_update is not None:
             await self._on_token_update(merged)
